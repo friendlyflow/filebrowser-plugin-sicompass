@@ -67,10 +67,9 @@ pub enum SortMode {
 pub struct FilebrowserProvider {
     current_path: PathBuf,
     show_properties: bool,
-    /// Toggled by the `show/hide hidden files` command. Dot-prefixed entries
-    /// are hidden on every platform, not just Unix: Windows marks hidden with
-    /// a file attribute instead, but a dot prefix is what the rest of the app
-    /// and the user's `.gitignore`-style files assume.
+    /// Toggled by the `show/hide hidden files` command. What counts as hidden
+    /// is [`is_hidden`]: a dot prefix everywhere, and on Windows also the
+    /// system's hidden attribute.
     show_hidden: bool,
     sort_mode: SortMode,
     /// Undoable deletes since the last drain, each carrying its snapshot.
@@ -148,12 +147,23 @@ impl FilebrowserProvider {
         );
 
         if !self.show_hidden {
-            raw.retain(|e| !e.name.starts_with('.'));
+            raw.retain(|e| !e.hidden);
         }
 
         match self.sort_mode {
             SortMode::Alpha => raw.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name)),
             SortMode::Chrono => raw.sort_by_key(|e| std::cmp::Reverse(e.mtime)),
+        }
+        // Read on stderr, which the app keeps in its log: which order a
+        // listing was really given, for a sort that seems to do nothing.
+        if std::env::var_os("SICOMPASS_FILEBROWSER_TRACE").is_some() {
+            let first: Vec<&str> = raw.iter().take(5).map(|e| e.name.as_str()).collect();
+            eprintln!(
+                "filebrowser: {} sorted {:?}, hidden {}, first {first:?}",
+                path.display(),
+                self.sort_mode,
+                if self.show_hidden { "shown" } else { "left out" },
+            );
         }
 
         let mut out = Vec::with_capacity(raw.len());
@@ -512,7 +522,17 @@ impl Plugin for FilebrowserProvider {
 
     fn execute_command(&mut self, command: &str, selection: &str) -> bool {
         match (command, &self.open_with_path) {
-            ("open file with", Some(path)) => self.desktop.open_with(selection, path).is_ok(),
+            ("open file with", Some(path)) => match self.desktop.open_with(selection, path) {
+                Ok(()) => true,
+                Err(e) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.error = Some(failed("filebrowser-error-open-with", &name, &e));
+                    false
+                }
+            },
             _ => false,
         }
     }
@@ -636,23 +656,28 @@ impl SearchWalk {
             // The type comes with the listing on most systems, so a file costs
             // no read of its own. It is the link's own type: a link is never
             // followed.
-            let mut entries: Vec<(String, bool)> = read
+            let mut entries: Vec<(String, bool, bool)> = read
                 .filter_map(Result::ok)
                 .map(|e| {
                     let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                    (e.file_name().to_string_lossy().into_owned(), is_dir)
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    // Only Windows needs the attributes, which come with its
+                    // listing: no read of their own there, and none elsewhere.
+                    let meta = if cfg!(windows) { e.metadata().ok() } else { None };
+                    let hidden = is_hidden(&name, meta.as_ref());
+                    (name, is_dir, hidden)
                 })
                 .collect();
-            if dir != self.root && entries.iter().any(|(name, _)| name == CACHEDIR_TAG) {
+            if dir != self.root && entries.iter().any(|(name, _, _)| name == CACHEDIR_TAG) {
                 continue;
             }
             entries.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
 
-            for (name, is_dir) in entries {
+            for (name, is_dir, hidden) in entries {
                 // Agree with `list_directory`: a search that surfaced the
                 // contents of `.git` while the listing hides it would be both
                 // confusing and, on a large repo, most of the budget.
-                if !self.show_hidden && name.starts_with('.') {
+                if !self.show_hidden && hidden {
                     continue;
                 }
                 if handed >= max_items {
@@ -703,6 +728,8 @@ struct RawEntry {
     name: String,
     mtime: SystemTime,
     is_dir: bool,
+    /// Left out while hidden files are off, see [`is_hidden`].
+    hidden: bool,
     size: u64,
     /// Read only while properties are shown.
     stat: Option<Stat>,
@@ -829,6 +856,28 @@ fn list_dir(dir: &Path) -> std::io::Result<Vec<String>> {
 
 /// The entries of `path`. An entry that vanishes between listing and reading
 /// its metadata is left out.
+/// Left out of the listing and the search while hidden files are off. A name
+/// starting with a dot on every platform, as `.git` and the user's dotfiles
+/// expect. On Windows also an entry the system marks hidden (AppData,
+/// `desktop.ini`), since almost nothing there starts with a dot and the toggle
+/// would otherwise change nothing.
+fn is_hidden(name: &str, meta: Option<&std::fs::Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(m) = meta {
+            return m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = meta;
+    false
+}
+
 fn collect_raw_entries(path: &Path, desktop: &dyn Desktop, with_stat: bool) -> Vec<RawEntry> {
     let Ok(names) = list_dir(path) else {
         return Vec::new();
@@ -866,6 +915,7 @@ fn collect_raw_entries(path: &Path, desktop: &dyn Desktop, with_stat: bool) -> V
             None
         };
         entries.push(RawEntry {
+            hidden: is_hidden(&name, Some(&meta)),
             name,
             mtime,
             is_dir,
@@ -2020,6 +2070,80 @@ mod tests {
         );
     }
 
+    fn names(p: &mut FilebrowserProvider) -> Vec<String> {
+        p.fetch()
+            .iter()
+            .map(|e| match e {
+                FfonElement::Str(s) => s.clone(),
+                FfonElement::Obj(o) => o.key.clone(),
+            })
+            .map(|s| sicompass_sdk::tags::strip_display(&s).to_string())
+            .collect()
+    }
+
+    /// Newest first, and back again.
+    #[test]
+    fn sort_chronologically_lists_the_newest_first() {
+        let (mut p, dir) = make_provider();
+        let now = SystemTime::now();
+        for (name, days_ago) in [("apple.txt", 1u64), ("banana.txt", 3), ("cherry.txt", 2)] {
+            let path = dir.path().join(name);
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(days_ago * 86_400))
+                .unwrap();
+        }
+        p.handle_command("sort chronologically", "", 0).unwrap();
+        assert_eq!(names(&mut p), ["apple.txt", "cherry.txt", "banana.txt"]);
+        p.handle_command("sort alphanumerically", "", 0).unwrap();
+        assert_eq!(names(&mut p), ["apple.txt", "banana.txt", "cherry.txt"]);
+    }
+
+    /// Hidden files are a dot prefix everywhere, and on Windows also the
+    /// system's hidden attribute, which nearly every hidden file there has.
+    #[test]
+    fn show_hidden_files_shows_what_the_system_hides() {
+        let (mut p, dir) = make_provider();
+        std::fs::write(dir.path().join(".dotfile"), b"").unwrap();
+        std::fs::write(dir.path().join("plain.txt"), b"").unwrap();
+        #[cfg(windows)]
+        {
+            let marked = dir.path().join("desktop.ini");
+            std::fs::write(&marked, b"").unwrap();
+            let ok = std::process::Command::new("attrib")
+                .arg("+h")
+                .arg(&marked)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "attrib +h");
+        }
+        assert_eq!(names(&mut p), ["plain.txt"]);
+        p.handle_command("show/hide hidden files", "", 0).unwrap();
+        let mut shown = names(&mut p);
+        shown.sort();
+        let mut want = vec![".dotfile", "plain.txt"];
+        if cfg!(windows) {
+            want.push("desktop.ini");
+        }
+        want.sort();
+        assert_eq!(shown, want);
+    }
+
+    /// An application that cannot open the file says why, instead of the
+    /// command ending in silence.
+    #[test]
+    fn open_with_that_fails_says_why() {
+        let (mut p, dir) = make_provider();
+        std::fs::write(dir.path().join("x.txt"), b"x").unwrap();
+        let row = row_of(&mut p, "x.txt");
+        p.handle_command("open file with", &row, 0).unwrap();
+        assert!(!p.execute_command("open file with", "not-an-app"));
+        let error = p.take_error().expect("a reason");
+        assert!(error.contains("x.txt"), "{error}");
+        assert!(error.contains("not an installed application"), "{error}");
+    }
+
     #[test]
     fn test_handle_command_unknown() {
         let (mut p, _dir) = make_provider();
@@ -2457,6 +2581,7 @@ mod tests {
             name: "x".into(),
             mtime: SystemTime::UNIX_EPOCH,
             is_dir: false,
+            hidden: false,
             size: 0,
             stat: Some(Stat {
                 mode: Some(mode),
