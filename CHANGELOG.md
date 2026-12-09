@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6
+
+- On Windows the plugin needs no Visual C++ Redistributable any more: the C runtime is built into it.
+- Dependencies updated.
+
 ## 0.3.5
 
 - Show/hide hidden files also hides what Windows marks hidden (AppData, `desktop.ini`), in the listing and in Ctrl+F. Before, only names starting with a dot counted, so on Windows the command changed nothing.
