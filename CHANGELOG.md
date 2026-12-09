@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5
+
+- Show/hide hidden files also hides what Windows marks hidden (AppData, `desktop.ini`), in the listing and in Ctrl+F. Before, only names starting with a dot counted, so on Windows the command changed nothing.
+- Open file with says why it could not open the file, in the header.
+- Needs sicompass 0.2.14, which lists the applications of Windows and macOS by their full path (the system's own, TextEdit and Preview, too), and which no longer loses the commands of this plugin while an update banner shows.
+
 ## 0.3.4
 
 - Ctrl+F searches the whole folder tree on a thread of its own, names only, breadth first, up to 100 000 results or 30 seconds, and says when that stopped it. It skips hidden entries unless shown, and goes into no symlink, other filesystem, `node_modules` or cache folder.
