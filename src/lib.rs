@@ -1883,9 +1883,11 @@ mod tests {
             .iter()
             .map(|n| n.strip_prefix(root.to_str().unwrap()).unwrap().to_owned())
             .collect();
+        // Native paths, which the app goes to on Enter: `\` on Windows.
+        let native = |p: &str| p.replace('/', std::path::MAIN_SEPARATOR_STR);
         assert_eq!(
             rel,
-            ["/a.txt", "/b", "/c.txt", "/b/inner", "/b/inner/deep.txt"]
+            ["/a.txt", "/b", "/c.txt", "/b/inner", "/b/inner/deep.txt"].map(native)
         );
         let deep = results.last().unwrap();
         assert_eq!(deep.label, "- deep.txt");
@@ -2729,6 +2731,8 @@ mod tests {
     }
 
     /// What the app sends as `old`: the inside of the row's `<input>`.
+    // Only the tests of names Windows cannot hold use it.
+    #[cfg(unix)]
     fn old_of(row: &str) -> String {
         tags::extract_input(row).expect("every row has an input")
     }
@@ -2738,6 +2742,8 @@ mod tests {
         assert!(include_str!("../plugin.json").contains(r#""markup": true"#));
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_name_that_looks_like_a_tag_is_shown_as_it_is() {
         for name in ODD_NAMES {
@@ -2751,6 +2757,8 @@ mod tests {
         }
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_folder_row_that_looks_like_a_tag_is_shown_as_it_is() {
         for name in ODD_NAMES {
@@ -2761,6 +2769,8 @@ mod tests {
         }
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn the_properties_prefix_does_not_get_in_the_way_of_a_name() {
         let (mut p, dir) = make_provider();
@@ -2774,6 +2784,8 @@ mod tests {
         assert!(!dir.path().join("<b>x.txt").exists());
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_rename_finds_the_real_file_and_gives_it_the_typed_name() {
         for name in ODD_NAMES {
@@ -2797,6 +2809,8 @@ mod tests {
     }
 
     /// An undo replays the two rows whole, both escaped.
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn an_undo_of_a_rename_reads_both_rows() {
         for name in ODD_NAMES {
@@ -2826,6 +2840,8 @@ mod tests {
         assert!(!dir.path().join("y").exists());
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_new_file_or_folder_takes_the_typed_name_as_it_is() {
         let (mut p, dir) = make_provider();
@@ -2837,6 +2853,8 @@ mod tests {
         assert!(dir.path().join("<b>dir").is_dir());
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_delete_finds_the_real_file_from_its_row_and_from_its_name() {
         for name in ODD_NAMES {
@@ -2854,6 +2872,8 @@ mod tests {
     }
 
     /// Cut sends `<input>y` bare. Read as a row that is `y`, another file.
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_bare_name_that_reads_like_a_row_does_not_delete_another_file() {
         let (mut p, dir) = make_provider();
@@ -2864,6 +2884,8 @@ mod tests {
         assert!(dir.path().join("y").exists());
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn opening_a_row_enters_the_real_folder() {
         for name in ODD_NAMES {
@@ -2890,6 +2912,8 @@ mod tests {
         }
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_copy_takes_the_bare_names_it_is_given() {
         for name in ODD_NAMES {
@@ -2906,6 +2930,8 @@ mod tests {
         }
     }
 
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn open_with_finds_the_real_file() {
         let (mut p, dir) = make_provider();
@@ -2928,6 +2954,8 @@ mod tests {
     /// the app offers no edit on a name that ends in one. The plugin's half works
     /// (`a_rename_finds_the_real_file_and_gives_it_the_typed_name`), the row is
     /// shown right, and Right and delete find the file: only `i` does nothing.
+    // A Windows file name cannot hold <, > or a backslash.
+    #[cfg(unix)]
     #[test]
     fn a_name_ending_in_a_backslash_can_be_edited_in_the_app() {
         let (mut p, dir) = make_provider();
