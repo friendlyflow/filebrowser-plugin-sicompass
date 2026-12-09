@@ -162,7 +162,11 @@ impl FilebrowserProvider {
                 "filebrowser: {} sorted {:?}, hidden {}, first {first:?}",
                 path.display(),
                 self.sort_mode,
-                if self.show_hidden { "shown" } else { "left out" },
+                if self.show_hidden {
+                    "shown"
+                } else {
+                    "left out"
+                },
             );
         }
 
@@ -663,7 +667,11 @@ impl SearchWalk {
                     let name = e.file_name().to_string_lossy().into_owned();
                     // Only Windows needs the attributes, which come with its
                     // listing: no read of their own there, and none elsewhere.
-                    let meta = if cfg!(windows) { e.metadata().ok() } else { None };
+                    let meta = if cfg!(windows) {
+                        e.metadata().ok()
+                    } else {
+                        None
+                    };
                     let hidden = is_hidden(&name, meta.as_ref());
                     (name, is_dir, hidden)
                 })
