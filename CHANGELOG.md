@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A folder with very many entries opens much faster: names are sorted by a key worked out once each, in the same order as before, and sizes and dates are only read when they are shown or sorted by.
+
 ## 0.3.6
 
 - On Windows the plugin needs no Visual C++ Redistributable any more: the C runtime is built into it.

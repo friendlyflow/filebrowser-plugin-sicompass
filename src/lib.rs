@@ -144,6 +144,7 @@ impl FilebrowserProvider {
             &self.desktop.resolve(path),
             &*self.desktop,
             self.show_properties,
+            self.sort_mode == SortMode::Chrono,
         );
 
         if !self.show_hidden {
@@ -151,7 +152,7 @@ impl FilebrowserProvider {
         }
 
         match self.sort_mode {
-            SortMode::Alpha => raw.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name)),
+            SortMode::Alpha => raw.sort_by_cached_key(|e| natural_key(&e.name)),
             SortMode::Chrono => raw.sort_by_key(|e| std::cmp::Reverse(e.mtime)),
         }
         // Read on stderr, which the app keeps in its log: which order a
@@ -679,7 +680,7 @@ impl SearchWalk {
             if dir != self.root && entries.iter().any(|(name, _, _)| name == CACHEDIR_TAG) {
                 continue;
             }
-            entries.sort_by(|a, b| natord::compare_ignore_case(&a.0, &b.0));
+            entries.sort_by_cached_key(|e| natural_key(&e.0));
 
             for (name, is_dir, hidden) in entries {
                 // Agree with `list_directory`: a search that surfaced the
@@ -854,16 +855,6 @@ fn reason(text: &str) -> String {
     }
 }
 
-/// The names in `dir`, skipping any entry that cannot be read.
-fn list_dir(dir: &Path) -> std::io::Result<Vec<String>> {
-    Ok(std::fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect())
-}
-
-/// The entries of `path`. An entry that vanishes between listing and reading
-/// its metadata is left out.
 /// Left out of the listing and the search while hidden files are off. A name
 /// starting with a dot on every platform, as `.git` and the user's dotfiles
 /// expect. On Windows also an entry the system marks hidden (AppData,
@@ -886,21 +877,41 @@ fn is_hidden(name: &str, meta: Option<&std::fs::Metadata>) -> bool {
     false
 }
 
-fn collect_raw_entries(path: &Path, desktop: &dyn Desktop, with_stat: bool) -> Vec<RawEntry> {
-    let Ok(names) = list_dir(path) else {
+/// The entries of `path`. One that cannot be read is left out.
+///
+/// `size` and `mtime` are only read for the properties and for the order by date
+/// (`with_date`): the rest comes with the listing on most systems, and a read of each
+/// entry is slow in a folder with very many.
+fn collect_raw_entries(
+    path: &Path,
+    desktop: &dyn Desktop,
+    with_stat: bool,
+    with_date: bool,
+) -> Vec<RawEntry> {
+    let Ok(read) = std::fs::read_dir(path) else {
         return Vec::new();
     };
 
     let mut entries = Vec::new();
-    for name in names {
-        let entry_path = path.join(&name);
-        // `symlink_metadata` does not traverse symlinks, which is what we
-        // want for the *properties* view: `format_properties` renders the
-        // link's own mode as a leading `l`, and its own size and mtime, the
-        // way `ls -l` does.
-        let meta = match std::fs::symlink_metadata(&entry_path) {
-            Ok(m) => m,
-            Err(_) => continue,
+    for entry in read.filter_map(Result::ok) {
+        // A row is text, so a name that is none could not be opened by its row.
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        // Neither traverses symlinks, which is what we want for the
+        // *properties* view: `format_properties` renders the link's own mode
+        // as a leading `l`, and its own size and mtime, the way `ls -l` does.
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        // On Windows the attributes say what is hidden, and come with the listing.
+        let meta = if with_stat || with_date || cfg!(windows) {
+            match entry.metadata() {
+                Ok(m) => Some(m),
+                Err(_) => continue,
+            }
+        } else {
+            None
         };
         // Navigability is the one thing that has to look through the link.
         // `is_dir` alone decides whether the entry becomes an `Obj` (the user
@@ -909,29 +920,65 @@ fn collect_raw_entries(path: &Path, desktop: &dyn Desktop, with_stat: bool) -> V
         // it. `delete_item` and `copy_recursive` already follow links, so
         // without this the listing contradicts them. A broken link resolves to
         // nothing and stays a plain entry.
-        let is_dir = if meta.file_type().is_symlink() {
-            std::fs::metadata(desktop.resolve(&entry_path))
+        let is_dir = if file_type.is_symlink() {
+            std::fs::metadata(desktop.resolve(&path.join(&name)))
                 .map(|m| m.is_dir())
                 .unwrap_or(false)
         } else {
-            meta.is_dir()
+            file_type.is_dir()
         };
-        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
         let stat = if with_stat {
-            desktop.stat(&entry_path)
+            desktop.stat(&path.join(&name))
         } else {
             None
         };
         entries.push(RawEntry {
-            hidden: is_hidden(&name, Some(&meta)),
+            hidden: is_hidden(&name, meta.as_ref()),
             name,
-            mtime,
+            mtime: meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(SystemTime::UNIX_EPOCH),
             is_dir,
-            size: meta.len(),
+            size: meta.map_or(0, |m| m.len()),
             stat,
         });
     }
     entries
+}
+
+/// What `name` sorts by: numbers by their value ("file2" before "file10"), upper and
+/// lower case alike, spaces left out. Two keys compare as `natord::compare_ignore_case`
+/// compares the names (a test holds that), but each is worked out once and not at every
+/// comparison, which a folder with very many entries needs.
+fn natural_key(name: &str) -> Vec<u8> {
+    let mut key = Vec::with_capacity(name.len() + 8);
+    let mut chars = name.chars().flat_map(char::to_lowercase).peekable();
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
+        if !c.is_ascii_digit() {
+            key.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            continue;
+        }
+        let mut digits = vec![c as u8];
+        while let Some(d) = chars.next_if(char::is_ascii_digit) {
+            digits.push(d as u8);
+        }
+        if c == '0' {
+            // As a fraction: digit by digit, and before any other number.
+            key.push(b'0');
+            key.extend_from_slice(&digits);
+            key.push(0);
+        } else {
+            // The longer number is the larger one.
+            key.push(b'1');
+            key.extend_from_slice(&(digits.len() as u32).to_be_bytes());
+            key.extend_from_slice(&digits);
+        }
+    }
+    key
 }
 
 // ---------------------------------------------------------------------------
@@ -2058,6 +2105,45 @@ mod tests {
             .map(|s| sicompass_sdk::tags::strip_display(s).to_string())
             .collect();
         assert_eq!(file_labels, vec!["apple.txt", "banana.txt", "cherry.txt"]);
+    }
+
+    /// Linux only: macOS refuses to make such a file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_is_left_out() {
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("ok"), "").unwrap();
+        let bad = std::ffi::OsStr::from_bytes(b"bad\xff");
+        std::fs::write(tmp.path().join(bad), "").unwrap();
+        let names: Vec<String> = collect_raw_entries(tmp.path(), &HostDesktop, false, false)
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["ok"]);
+    }
+
+    #[test]
+    fn the_sort_key_orders_as_natord_does() {
+        let mut names = vec![String::new()];
+        for a in [
+            "", "a", "B", "é", "İ", ".", "/", ":", "~", " ", "0", "00", "01", "10", "9",
+        ] {
+            for b in ["", "b", "A", " ", "-", "0", "05", "5", "12", "120", "日"] {
+                for c in ["", "1", "02", "20", " 3", "z", "Z"] {
+                    names.push(format!("{a}{b}{c}"));
+                }
+            }
+        }
+        for x in &names {
+            for y in &names {
+                assert_eq!(
+                    natural_key(x).cmp(&natural_key(y)),
+                    natord::compare_ignore_case(x, y),
+                    "{x:?} and {y:?}"
+                );
+            }
+        }
     }
 
     #[test]
