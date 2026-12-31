@@ -707,8 +707,7 @@ dependencies = [
 [[package]]
 name = "sicompass-sdk"
 version = "0.9.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9efa9227a553b07e533279021151fcbe362e1c71c1a041fdae2ffefeac3a7515"
+source = "git+https://github.com/friendlyflow/sicompass-plugin-sdk?rev=e38294f0bf70c901a356255aa5db4a7f58cedee0#e38294f0bf70c901a356255aa5db4a7f58cedee0"
 dependencies = [
  "async-trait",
  "libc",

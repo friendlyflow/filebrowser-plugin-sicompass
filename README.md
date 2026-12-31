@@ -11,6 +11,12 @@ with a name ending in a colon, a folder. Ctrl+c, ctrl+x and ctrl+v copy, cut and
 paste, and ctrl+d moves an item to the trash. Every change can be undone with
 ctrl+z, a delete too, even after the trash was emptied.
 
+Press v for visual mode: every row gets a checkbox. Enter checks a row, shift+up
+and shift+down check as you move, ctrl+a checks them all, and f searches. Then i or
+a edits all checked names at once, from their start or their end, and delete, ctrl+x
+and ctrl+c work on all of them, as one step for ctrl+z. Copying and deleting go on in
+the background, and ctrl+z stops them. A rename never replaces another file.
+
 Sicompass uses the file browser to pick a place when you save or open a file
 (ctrl+s, ctrl+shift+s, ctrl+o), so install it before you do either.
 

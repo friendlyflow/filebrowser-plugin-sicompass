@@ -35,6 +35,11 @@ GitHub releases, one build per platform. The plugin platform is described in
   base64-encoded. Undo writes the snapshot back, or asks the app's
   `desktop::restore` when it was too large to keep. Renames, creates and pastes
   are recorded by the app itself.
+- **Visual mode and file jobs** (protocol 1.9): `visual_here` says yes in every
+  folder, and `file_desk` hands the runtime the app's trash, which then deletes, cuts
+  and pastes files on a thread of its own (`sicompass_sdk::file_job`). `delete_item`,
+  `copy_item`, `undo` and `redo` are what an older app calls. Renames go through
+  `rename_new`, never over another entry.
 - **Properties** are read from the OS: permission bits, links, owner and group
   (`getpwuid_r`/`getgrgid_r`, the number when there is no name) and the local
   UTC offset, on Unix. On Windows a row shows size and date only.

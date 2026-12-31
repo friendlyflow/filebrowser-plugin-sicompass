@@ -19,6 +19,11 @@
 //!   unless they are shown, does not go into `node_modules`, a cache folder
 //!   (`CACHEDIR.TAG`), a symlink or another filesystem, and writes nothing.
 //!
+//! Visual mode is offered in every folder. The app deletes, cuts and pastes files as
+//! a file job (`sicompass_sdk::file_job`), on a thread of the runtime's own, so
+//! `delete_item`, `undo`, `redo` and `copy_item` are what an app before protocol 1.9
+//! calls, and what undoes a delete on an old timeline.
+//!
 //! A delete is undoable: the item is snapshotted first
 //! (`sicompass_sdk::fs_snapshot`) and the snapshot rides in the `ProviderOp`
 //! the app keeps on its timeline, so an undo writes it back even after the
@@ -36,10 +41,12 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use desktop::{Desktop, HostDesktop, Stat};
 use sicompass_sdk::ffon::FfonElement;
+use sicompass_sdk::file_job::{FileDesk, rename_new};
 use sicompass_sdk::fs_snapshot;
 use sicompass_sdk::placeholders::new_obj_with_i_placeholder;
 use sicompass_sdk::plugin::{
-    Descriptor, ExtendedSearch, ListItem, Plugin, PollResult, ProviderOp, SearchResult, host,
+    Descriptor, ExtendedSearch, ListItem, Plugin, PollResult, ProviderOp, SearchResult,
+    desktop as app_desktop, host,
 };
 use sicompass_sdk::tags;
 use sicompass_sdk::timeline::FsSideEffect;
@@ -316,7 +323,8 @@ impl Plugin for FilebrowserProvider {
         let dir = self.dir();
         let old_name = trim_separators(&old_name);
         let new_name = trim_separators(&new_name);
-        match std::fs::rename(dir.join(old_name), dir.join(new_name)) {
+        // Never over another entry: the system would replace a file without a word.
+        match rename_new(&dir.join(old_name), &dir.join(new_name)) {
             Ok(()) => true,
             Err(e) => {
                 let mut args = localize::Args::new();
@@ -361,6 +369,15 @@ impl Plugin for FilebrowserProvider {
         args.set("dir", dir.display());
         args.set("err", io_reason(&err));
         Some(localize::t_args("filebrowser-error-add-here", &args))
+    }
+
+    /// Every folder. Not the drives of Windows, which are no files.
+    fn visual_here(&self) -> bool {
+        !(cfg!(windows) && self.current_path == Path::new("/"))
+    }
+
+    fn file_desk(&self) -> Option<Box<dyn FileDesk>> {
+        Some(Box::new(app_desktop::Trash))
     }
 
     fn take_timeline_entries(&mut self) -> Vec<ProviderOp> {
@@ -442,7 +459,13 @@ impl Plugin for FilebrowserProvider {
             .join(trim_separators(src_name));
         let dest_name = trim_separators(dest_name);
         let dst = self.desktop.resolve(Path::new(dest_dir)).join(dest_name);
-        match copy_recursive(&src, &dst) {
+        // A folder copied into itself would copy its own copy, over and over.
+        let copied = if src.is_dir() && dst.starts_with(&src) {
+            Err(std::io::ErrorKind::InvalidInput.into())
+        } else {
+            copy_recursive(&src, &dst)
+        };
+        match copied {
             Ok(()) => true,
             Err(e) => {
                 self.error = Some(failed("filebrowser-error-copy", dest_name, &io_reason(&e)));
@@ -808,11 +831,14 @@ fn failed(key: &str, name: &str, why: &str) -> String {
 }
 
 /// Why the system refused, short enough to read out: the user's language for
-/// a missing right (a folder that needs sudo), else the system's own words
-/// without their `(os error N)`.
+/// a missing right (a folder that needs sudo) and a name that is taken, else the
+/// system's own words without their `(os error N)`.
 fn io_reason(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::PermissionDenied {
         return localize::t("filebrowser-error-reason-permission-denied");
+    }
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        return localize::t("filebrowser-error-reason-exists");
     }
     let text = e.to_string();
     match text.rfind(" (os error ") {
@@ -1334,6 +1360,47 @@ mod tests {
         assert!(ok);
         assert!(dir.path().join("new.txt").exists());
         assert!(!dir.path().join("old.txt").exists());
+    }
+
+    #[test]
+    fn a_rename_onto_another_name_leaves_both_files_alone() {
+        let (mut p, dir) = make_provider();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.path().join("b.txt"), b"b").unwrap();
+        assert!(!p.commit_edit("a.txt", "b.txt"));
+        assert_eq!(
+            p.take_error().unwrap(),
+            "could not rename a.txt to b.txt: there is one with that name already"
+        );
+        assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"a");
+        assert_eq!(std::fs::read(dir.path().join("b.txt")).unwrap(), b"b");
+        // A change of case only is another name, or the same file.
+        assert!(p.commit_edit("a.txt", "A.txt"));
+        assert_eq!(std::fs::read(dir.path().join("A.txt")).unwrap(), b"a");
+    }
+
+    #[test]
+    fn a_folder_is_not_pasted_into_itself() {
+        let (mut p, dir) = make_provider();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("x"), b"x").unwrap();
+        let (here, into) = (dir.path().to_str().unwrap(), sub.to_str().unwrap());
+        assert!(!p.copy_item(here, "sub", into, "sub"));
+        assert!(p.take_error().is_some());
+        assert_eq!(std::fs::read_dir(&sub).unwrap().count(), 1);
+        // Beside itself is no trouble, also when the names begin alike.
+        assert!(p.copy_item(here, "sub", here, "sub (copy 1)"));
+        assert!(dir.path().join("sub (copy 1)/x").exists());
+    }
+
+    #[test]
+    fn a_folder_offers_visual_mode_and_file_jobs() {
+        let (p, _dir) = make_provider();
+        assert!(p.visual_here());
+        // Its trash is the app's, which refuses outside sicompass.
+        let desk = p.file_desk().unwrap();
+        assert!(desk.trash(Path::new("/nowhere")).is_err());
     }
 
     #[test]
@@ -3080,7 +3147,11 @@ mod tutorial_text_tests {
     #[test]
     fn every_language_has_the_same_tutorial_leaves() {
         let en = tutorial_ids(LOCALES[0].1);
-        assert_eq!(en, ["filebrowser-tutorial"], "en-US's tutorial leaves");
+        assert_eq!(
+            en,
+            ["filebrowser-tutorial", "filebrowser-tutorial-2"],
+            "en-US's tutorial leaves"
+        );
         for (locale, ftl) in &LOCALES[1..] {
             assert_eq!(tutorial_ids(ftl), en, "{locale} has drifted from en-US");
         }
