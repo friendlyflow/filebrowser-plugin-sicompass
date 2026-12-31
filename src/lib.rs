@@ -295,7 +295,7 @@ impl Plugin for FilebrowserProvider {
 
         if old_name.is_empty() {
             // Committing an `i` placeholder — treat as a create.
-            // The generic handler appends `:` when the user typed `+name` or `name:`.
+            // The generic handler appends `:` when the user typed `name:`.
             if let Some(dir_name) = new_name.strip_suffix(':') {
                 if dir_name.is_empty() {
                     return false;
