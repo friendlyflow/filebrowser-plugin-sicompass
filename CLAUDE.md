@@ -16,7 +16,7 @@ GitHub releases, one build per platform. The plugin platform is described in
 
 - `plugin.json` is the manifest. Its `name` is `filebrowser` (the renderer's
   save-as and open dialogs look it up by that name, so it must not change) and
-  its `displayName` `file browser` is the settings section (`sortOrder`). It
+  its `displayName` `file browser` is the settings section (`sortOrder`, `cleanTrash`). It
   declares `"filesystem": ["/"]`, the whole disk, which the user approves at
   install.
 - `locales/<lang>.ftl`, every id prefixed `filebrowser-`, in all four
@@ -40,6 +40,13 @@ GitHub releases, one build per platform. The plugin platform is described in
   and pastes files on a thread of its own (`sicompass_sdk::file_job`). `delete_item`,
   `copy_item`, `undo` and `redo` are what an older app calls. Renames go through
   `rename_new`, never over another entry.
+- **Trash mode** (protocol 1.10, `src/trash.rs`): the system trash in place of the
+  folder, which stays `current_path`. `lib.rs` asks `bin.is_open()` first in every call
+  that could mean a file of the folder, and a new such call must too: a row there can
+  have the name of a real file. Rows go by `<id>`. A link in the trash is never entered
+  or followed. Reverts and deletes run as this plugin's own `FileJobRun`, and the
+  app only lists the trash (`desktop::trashed`). The contract with the renderer is in
+  `../sicompass/docs/process-plugins.md`, "Trash mode".
 - **Properties** are read from the OS: permission bits, links, owner and group
   (`getpwuid_r`/`getgrgid_r`, the number when there is no name) and the local
   UTC offset, on Unix. On Windows a row shows size and date only.
@@ -49,7 +56,8 @@ GitHub releases, one build per platform. The plugin platform is described in
 - **The app waits for every call to answer**, drawing nothing meanwhile. The
   extended search stops after 5 seconds with what it found.
 - `Desktop` is a trait so the tests can swap the trash: the fake moves items
-  into a temp folder and back. No test may reach the developer's real trash.
+  into a temp folder and back (`src/trash_tests.rs` has one of its own, which threads
+  can use). No test may reach the developer's real trash.
   Outside sicompass, `HostDesktop` has no app to ask and refuses.
 - Strings come from the app (`host::translate`), which holds this plugin's
   `locales/`. The unit tests read `locales/en-US.ftl` instead.

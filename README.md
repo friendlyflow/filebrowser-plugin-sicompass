@@ -17,13 +17,22 @@ a edits all checked names at once, from their start or their end, and delete, ct
 and ctrl+c work on all of them, as one step for ctrl+z. Copying and deleting go on in
 the background, and ctrl+z stops them. A rename never replaces another file.
 
+Press : and run trash mode to see what is in the trash, of every disk, the newest first,
+with where each file was, when it was deleted and how big it is. F searches, r reverts a
+file to where it was (never over another file, and ctrl+z takes it back), and right looks
+inside a deleted folder, where r reverts a single file. Delete is for good there, and asks
+first. Visual mode works there too, ctrl+c copies a file out, and empty trash deletes
+everything. A setting, off by default, deletes what is in the trash for more than 30 days
+when the file browser starts. On macOS, give Sicompass Full Disk Access to read the trash.
+Revert works there for what Sicompass deleted, and the rest can be copied out.
+
 Sicompass uses the file browser to pick a place when you save or open a file
 (ctrl+s, ctrl+shift+s, ctrl+o), so install it before you do either.
 
 Colon commands: open file with (one of your installed applications), show or
 hide properties (permissions, owner, group, size and date, like `ls -l`), show or hide hidden
-files (names starting with a dot, and on Windows the files Windows hides), and sort alphanumerically or
-chronologically. The sort order is also in Settings, under file browser.
+files (names starting with a dot, and on Windows the files Windows hides), sort alphanumerically or
+chronologically, and trash mode. The sort order is also in Settings, under file browser.
 
 The file browser asks for your whole disk, because browsing it is what it is
 for. The Store shows that before you install it, and installing it is your

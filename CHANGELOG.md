@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trash mode: the colon command `trash mode` shows the system trash, on Linux, Windows and macOS. Search it, revert files with r, look inside deleted folders, copy files out, delete for good after a question, or empty it. Visual mode works there too. Needs an app with plugin protocol 1.10.
+- A setting to delete what is in the trash for more than 30 days when the file browser starts, off by default.
 - Visual mode: v puts a checkbox on every row, and one action (rename, delete, cut, copy, paste) works on all checked ones, as one undo step. Needs an app with plugin protocol 1.9.
 - Files are deleted, cut and pasted in the background, with their progress in the header, and Ctrl+Z stops it.
 - A rename no longer replaces another file of that name on Linux and macOS. It is refused, and says why.

@@ -10,6 +10,7 @@
 //! trash (about a thousand runs once left 37 850 of them there). Outside
 //! sicompass, [`HostDesktop`] has no app to ask, and refuses.
 
+use sicompass_sdk::file_job::FileDesk;
 use std::path::{Path, PathBuf};
 
 /// What `ls -l` shows beyond size and date, which `std::fs::Metadata` does not
@@ -37,6 +38,16 @@ pub trait Desktop {
     fn trash(&self, path: &Path) -> Result<(), String>;
     /// Restore the most recently trashed item that was at `path`.
     fn restore(&self, path: &Path) -> Result<(), String>;
+
+    /// The whole trash, for trash mode and for its jobs, which run on a thread.
+    fn desk(&self) -> Option<Box<dyn FileDesk>> {
+        None
+    }
+
+    /// The user's UTC offset at `secs` since 1970, seconds east.
+    fn utc_offset(&self, secs: i64) -> i32 {
+        native::utc_offset_at(secs)
+    }
 
     /// The target of the symlink at `path`.
     fn read_link(&self, path: &Path) -> Option<PathBuf> {
@@ -74,6 +85,10 @@ impl Desktop for HostDesktop {
 
     fn restore(&self, path: &Path) -> Result<(), String> {
         sicompass_sdk::plugin::desktop::restore(&path.to_string_lossy())
+    }
+
+    fn desk(&self) -> Option<Box<dyn FileDesk>> {
+        Some(Box::new(sicompass_sdk::plugin::desktop::Trash))
     }
 
     fn applications(&self) -> Vec<App> {
@@ -115,7 +130,7 @@ mod native {
     }
 
     #[cfg(unix)]
-    fn utc_offset_at(secs: i64) -> i32 {
+    pub fn utc_offset_at(secs: i64) -> i32 {
         let t = secs as libc::time_t;
         // SAFETY: `localtime_r` writes only into `tm`, which lives on this frame.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -123,6 +138,51 @@ mod native {
             return 0;
         }
         tm.tm_gmtoff as i32
+    }
+
+    /// The rules of that year, daylight saving among them.
+    #[cfg(windows)]
+    pub fn utc_offset_at(secs: i64) -> i32 {
+        /// `SYSTEMTIME`: year, month, day of the week, day, hour, minute, second,
+        /// milliseconds.
+        type SystemTime = [u16; 8];
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn FileTimeToSystemTime(file: *const [u32; 2], system: *mut SystemTime) -> i32;
+            fn SystemTimeToTzSpecificLocalTime(
+                zone: *const std::ffi::c_void,
+                utc: *const SystemTime,
+                local: *mut SystemTime,
+            ) -> i32;
+            fn SystemTimeToFileTime(system: *const SystemTime, file: *mut [u32; 2]) -> i32;
+        }
+        /// Seconds from 1601, where a `FILETIME` starts, to 1970.
+        const TO_1970: i64 = 11_644_473_600;
+        let Ok(ticks) = u64::try_from((secs + TO_1970).saturating_mul(10_000_000)) else {
+            return 0;
+        };
+        // `FILETIME`: the low half, then the high one.
+        let utc = [ticks as u32, (ticks >> 32) as u32];
+        let mut at: SystemTime = [0; 8];
+        let mut there: SystemTime = [0; 8];
+        let mut local = [0u32; 2];
+        // SAFETY: every pointer is to a value on this frame of the size and layout the
+        // call wants, and a null zone means the one the computer is set to.
+        let done = unsafe {
+            FileTimeToSystemTime(&utc, &mut at) != 0
+                && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &at, &mut there) != 0
+                && SystemTimeToFileTime(&there, &mut local) != 0
+        };
+        if !done {
+            return 0;
+        }
+        let local = u64::from(local[1]) << 32 | u64::from(local[0]);
+        (local as i64 / 10_000_000 - ticks as i64 / 10_000_000) as i32
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn utc_offset_at(_secs: i64) -> i32 {
+        0
     }
 
     #[cfg(unix)]

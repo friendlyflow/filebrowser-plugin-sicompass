@@ -48,7 +48,7 @@ codegen-units = 1
 # sicompass-sdk = { path = "../sicompass-plugin-sdk" }
 
 # TEMPORARY, until the sicompass-sdk after 0.9.21 is on crates.io: the SDK commit with
-# plugin protocol 1.9 (visual mode, file jobs). By git rev, so CI can fetch it. Remove it
+# plugin protocol 1.10 (visual mode, file jobs, trash mode). By git rev, so CI can fetch it. Remove it
 # at the SDK release, together with the same patch in the sibling repos.
 [patch.crates-io]
-sicompass-sdk = { git = "https://github.com/friendlyflow/sicompass-plugin-sdk", rev = "e38294f0bf70c901a356255aa5db4a7f58cedee0" }
+sicompass-sdk = { git = "https://github.com/friendlyflow/sicompass-plugin-sdk", rev = "463a72d04363e868af4dce0c3b946fefbf957827" }

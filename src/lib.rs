@@ -30,12 +30,17 @@
 //! trash was emptied. Too large to snapshot, it asks the app's
 //! `desktop::restore`.
 //!
+//! Trash mode (the command `trash mode`) shows the system trash instead of the folder,
+//! which stays the plugin's path. All of it is in [`trash`]: this file asks
+//! `bin.is_open()` first wherever a call could mean a file of the folder.
+//!
 //! The properties view reads permission bits, owner and group itself (`ls -l`,
 //! on Unix). The user's installed applications for "open file with" are the
 //! app's (`desktop::applications`, `desktop::open_with`).
 
 mod desktop;
 pub mod localize;
+mod trash;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -48,6 +53,7 @@ use sicompass_sdk::plugin::{
     Descriptor, ExtendedSearch, ListItem, Plugin, PollResult, ProviderOp, SearchResult,
     desktop as app_desktop, host,
 };
+use sicompass_sdk::plugin_abi::{LEAVE_TRASH_COMMAND, REVERT_COMMAND};
 use sicompass_sdk::tags;
 use sicompass_sdk::timeline::FsSideEffect;
 use std::path::{Path, PathBuf};
@@ -88,6 +94,8 @@ pub struct FilebrowserProvider {
     /// the tests), and stat and symlinks from the OS.
     desktop: Box<dyn Desktop>,
     error: Option<String>,
+    /// Trash mode.
+    bin: trash::Bin,
 }
 
 impl FilebrowserProvider {
@@ -101,6 +109,7 @@ impl FilebrowserProvider {
             open_with_path: None,
             desktop,
             error: None,
+            bin: trash::Bin::default(),
         }
     }
 
@@ -112,7 +121,15 @@ impl FilebrowserProvider {
     }
 
     pub fn take_error(&mut self) -> Option<String> {
-        self.error.take()
+        self.error.take().or_else(|| self.bin.take_error())
+    }
+
+    /// In trash mode no key may reach a file of the folder it was opened in.
+    fn refused_in_trash(&mut self) -> bool {
+        if self.bin.is_open() {
+            self.error = Some(localize::t("filebrowser-error-in-trash"));
+        }
+        self.bin.is_open()
     }
 
     /// The path an undoable delete names, absolute and recorded at the time:
@@ -227,10 +244,17 @@ impl Plugin for FilebrowserProvider {
         if let Some(v) = host::get_setting("sortOrder") {
             self.on_setting_change("sortOrder", &v);
         }
+        if host::get_setting(trash::CLEAN_SETTING).as_deref() == Some("true")
+            && let Some(desk) = self.desktop.desk()
+        {
+            let _on_its_own = trash::clean_up(desk, unix_seconds(SystemTime::now()));
+        }
     }
 
     fn poll(&mut self) -> PollResult {
         PollResult {
+            needs_refresh: self.bin.poll(&*self.desktop),
+            is_busy: self.bin.is_busy(),
             at_root: self.current_path == Path::new("/"),
             error: self.take_error(),
             structural_edit_here: true,
@@ -240,10 +264,17 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn fetch(&mut self) -> Vec<FfonElement> {
+        if self.bin.is_open() {
+            return self.bin.fetch(&*self.desktop);
+        }
         self.list_directory()
     }
 
     fn push_path(&mut self, segment: &str) {
+        if self.bin.is_open() {
+            self.bin.push_path(segment);
+            return;
+        }
         #[cfg(windows)]
         {
             if self.current_path == Path::new("/") {
@@ -263,6 +294,10 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn pop_path(&mut self) {
+        if self.bin.is_open() {
+            self.bin.pop_path();
+            return;
+        }
         #[cfg(windows)]
         {
             // At drive root (e.g. "C:\") → return to sentinel "/"
@@ -284,6 +319,7 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn set_current_path(&mut self, path: &str) {
+        self.bin.leave();
         self.current_path = PathBuf::from(path);
     }
 
@@ -297,6 +333,9 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn commit_edit(&mut self, old: &str, new_content: &str) -> bool {
+        if self.refused_in_trash() {
+            return false;
+        }
         let old_name = entry_name(old);
         let new_name = new_value(old, new_content);
 
@@ -338,6 +377,16 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn delete_item(&mut self, name: &str) -> bool {
+        if self.bin.is_open() {
+            // For good. The app asked the user first.
+            return match self.bin.delete(name, &*self.desktop) {
+                Ok(()) => true,
+                Err(why) => {
+                    self.error = Some(why);
+                    false
+                }
+            };
+        }
         let name_clean = self.entry_on_disk(name);
         let full = self.dir().join(&name_clean);
 
@@ -359,6 +408,9 @@ impl Plugin for FilebrowserProvider {
     /// A folder the user may not write to (one that needs sudo) says so
     /// before a name is typed, in the words a create there would get.
     fn cannot_add_here(&mut self) -> Option<String> {
+        if self.bin.is_open() {
+            return Some(localize::t("filebrowser-error-in-trash"));
+        }
         #[cfg(windows)]
         if self.current_path == Path::new("/") {
             return None; // the drive list
@@ -371,9 +423,35 @@ impl Plugin for FilebrowserProvider {
         Some(localize::t_args("filebrowser-error-add-here", &args))
     }
 
-    /// Every folder. Not the drives of Windows, which are no files.
+    /// Every folder, and the trash. Not the drives of Windows, which are no files.
     fn visual_here(&self) -> bool {
-        !(cfg!(windows) && self.current_path == Path::new("/"))
+        self.bin.is_open() || !(cfg!(windows) && self.current_path == Path::new("/"))
+    }
+
+    fn visual_begin(&mut self) -> Result<(), String> {
+        if self.bin.is_open() {
+            self.bin.begin();
+        }
+        Ok(())
+    }
+
+    fn visual_end(&mut self) -> Result<(), String> {
+        self.bin.end(&*self.desktop)
+    }
+
+    fn trash_here(&self) -> bool {
+        self.bin.is_open()
+    }
+
+    fn file_of(&self, row: &str) -> Option<String> {
+        self.bin.is_open().then(|| self.bin.file_of(row))?
+    }
+
+    /// The trashed folder being looked into: names in the trash are not unique.
+    fn fetch_subtree_parent_key(&mut self) -> Option<String> {
+        self.bin
+            .is_open()
+            .then(|| self.bin.parent_row(&*self.desktop))?
     }
 
     fn file_desk(&self) -> Option<Box<dyn FileDesk>> {
@@ -381,12 +459,17 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn take_timeline_entries(&mut self) -> Vec<ProviderOp> {
-        std::mem::take(&mut self.pending_timeline_entries)
+        let mut entries = std::mem::take(&mut self.pending_timeline_entries);
+        entries.extend(self.bin.take_entries());
+        entries
     }
 
     /// Put a deleted item back: its snapshot, or the OS trash when it was too
-    /// large to keep.
+    /// large to keep. A reverted file goes to the trash again.
     fn undo(&mut self, entry: &ProviderOp) -> Result<(), String> {
+        if entry.command == REVERT_COMMAND {
+            return self.bin.turn(entry, true, &*self.desktop);
+        }
         let Some(side_effect) = decode_side_effect(entry) else {
             return Ok(());
         };
@@ -396,6 +479,9 @@ impl Plugin for FilebrowserProvider {
 
     /// Move it to the trash again, at the absolute path recorded at the time.
     fn redo(&mut self, entry: &ProviderOp) -> Result<(), String> {
+        if entry.command == REVERT_COMMAND {
+            return self.bin.turn(entry, false, &*self.desktop);
+        }
         let Some(side_effect) = decode_side_effect(entry) else {
             return Ok(());
         };
@@ -410,7 +496,7 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn create_directory(&mut self, name: &str) -> bool {
-        if name.is_empty() {
+        if name.is_empty() || self.refused_in_trash() {
             return false;
         }
         let full = self.dir().join(name);
@@ -428,7 +514,7 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn create_file(&mut self, name: &str) -> bool {
-        if name.is_empty() {
+        if name.is_empty() || self.refused_in_trash() {
             return false;
         }
         let full = self.dir().join(name);
@@ -453,6 +539,9 @@ impl Plugin for FilebrowserProvider {
         dest_dir: &str,
         dest_name: &str,
     ) -> bool {
+        if self.refused_in_trash() {
+            return false;
+        }
         let src = self
             .desktop
             .resolve(Path::new(src_dir))
@@ -475,6 +564,9 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn commands(&self) -> Vec<String> {
+        if self.bin.is_open() {
+            return trash::Bin::commands();
+        }
         vec![
             "create directory".into(),
             "create file".into(),
@@ -483,6 +575,7 @@ impl Plugin for FilebrowserProvider {
             "show/hide hidden files".into(),
             "sort alphanumerically".into(),
             "sort chronologically".into(),
+            trash::TRASH_MODE_COMMAND.into(),
         ]
     }
 
@@ -492,6 +585,19 @@ impl Plugin for FilebrowserProvider {
         element_key: &str,
         element_type: i32,
     ) -> Result<Option<FfonElement>, String> {
+        if command == trash::TRASH_MODE_COMMAND {
+            return self.bin.open(&*self.desktop).map(|()| None);
+        }
+        if command == LEAVE_TRASH_COMMAND {
+            self.bin.leave();
+            return Ok(None);
+        }
+        if self.bin.is_open() {
+            return self
+                .bin
+                .command(command, element_key, &*self.desktop)
+                .map(|()| None);
+        }
         if matches!(command, "create directory" | "create file")
             && let Some(why) = self.cannot_add_here()
         {
@@ -535,6 +641,9 @@ impl Plugin for FilebrowserProvider {
     /// The user's installed applications, from the app. The data is the id
     /// the app takes back in `open_with`, which accepts only these.
     fn command_list_items(&self, command: &str) -> Vec<ListItem> {
+        if self.bin.is_open() {
+            return self.bin.command_list_items(command);
+        }
         if command != "open file with" {
             return Vec::new();
         }
@@ -569,6 +678,9 @@ impl Plugin for FilebrowserProvider {
     /// app waits for it, drawing nothing meanwhile, hence the short budget.
     fn collect_extended_search_items(&self) -> Option<Vec<SearchResult>> {
         let mut results = Vec::new();
+        if self.bin.is_open() {
+            return None;
+        }
         if let Some(walk) = self.search_walk() {
             let _all = walk.run(Duration::from_secs(5), 50_000, &mut |item| {
                 results.push(item);
@@ -579,6 +691,9 @@ impl Plugin for FilebrowserProvider {
     }
 
     fn extended_search(&self) -> Option<ExtendedSearch> {
+        if self.bin.is_open() {
+            return self.bin.search();
+        }
         let walk = self.search_walk()?;
         Some(Box::new(move |found| {
             walk.run(SEARCH_BUDGET, SEARCH_MAX_ITEMS, found)
@@ -1061,16 +1176,17 @@ fn ls_date(mtime: i64, utc_offset: i32, now: i64) -> String {
     }
 }
 
+fn unix_seconds(t: SystemTime) -> i64 {
+    t.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 /// The properties prefix of a row: the whole `ls -l` line where the OS says
 /// who owns it and how (Unix), size and date otherwise.
 fn format_properties(e: &RawEntry) -> String {
-    let secs = |t: SystemTime| {
-        t.duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64)
-    };
-    let now = secs(SystemTime::now());
+    let now = unix_seconds(SystemTime::now());
     let offset = e.stat.as_ref().map_or(0, |s| s.utc_offset);
-    let date = ls_date(secs(e.mtime), offset, now);
+    let date = ls_date(unix_seconds(e.mtime), offset, now);
     match &e.stat {
         Some(Stat {
             mode: Some(mode),
@@ -2444,10 +2560,10 @@ mod tests {
     }
 
     #[test]
-    fn test_get_commands_returns_seven() {
+    fn test_get_commands_returns_eight() {
         let p = fb();
         let cmds = p.commands();
-        assert_eq!(cmds.len(), 7);
+        assert_eq!(cmds.len(), 8);
         assert!(cmds.contains(&"create directory".to_string()));
         assert!(cmds.contains(&"create file".to_string()));
         assert!(cmds.contains(&"open file with".to_string()));
@@ -2455,6 +2571,7 @@ mod tests {
         assert!(cmds.contains(&"show/hide hidden files".to_string()));
         assert!(cmds.contains(&"sort alphanumerically".to_string()));
         assert!(cmds.contains(&"sort chronologically".to_string()));
+        assert!(cmds.contains(&"trash mode".to_string()));
     }
 
     #[test]
@@ -3149,7 +3266,11 @@ mod tutorial_text_tests {
         let en = tutorial_ids(LOCALES[0].1);
         assert_eq!(
             en,
-            ["filebrowser-tutorial", "filebrowser-tutorial-2"],
+            [
+                "filebrowser-tutorial",
+                "filebrowser-tutorial-2",
+                "filebrowser-tutorial-3"
+            ],
             "en-US's tutorial leaves"
         );
         for (locale, ftl) in &LOCALES[1..] {
