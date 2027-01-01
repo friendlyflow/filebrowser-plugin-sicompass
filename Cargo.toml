@@ -3,7 +3,7 @@
 
 [package]
 name = "filebrowser-plugin"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "File browser for sicompass: the filesystem as a list of lists, as a plugin"
@@ -19,7 +19,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The plugin kit (`plugin`) and the FFON model, from crates.io.
-sicompass-sdk = { version = "0.9.15", default-features = false, features = ["plugin"] }
+sicompass-sdk = { version = "0.9.22", default-features = false, features = ["plugin"] }
 # A delete's snapshot travels in an undo payload, which is FFON text.
 base64 = "0.22"
 
@@ -46,9 +46,3 @@ codegen-units = 1
 #
 # [patch.crates-io]
 # sicompass-sdk = { path = "../sicompass-plugin-sdk" }
-
-# TEMPORARY, until the sicompass-sdk after 0.9.21 is on crates.io: the SDK commit with
-# plugin protocol 1.10 (visual mode, file jobs, trash mode). By git rev, so CI can fetch it. Remove it
-# at the SDK release, together with the same patch in the sibling repos.
-[patch.crates-io]
-sicompass-sdk = { git = "https://github.com/friendlyflow/sicompass-plugin-sdk", rev = "463a72d04363e868af4dce0c3b946fefbf957827" }

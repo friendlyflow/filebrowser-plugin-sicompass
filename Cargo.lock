@@ -190,7 +190,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "filebrowser-plugin"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "base64",
  "libc",
@@ -706,8 +706,9 @@ dependencies = [
 
 [[package]]
 name = "sicompass-sdk"
-version = "0.9.21"
-source = "git+https://github.com/friendlyflow/sicompass-plugin-sdk?rev=463a72d04363e868af4dce0c3b946fefbf957827#463a72d04363e868af4dce0c3b946fefbf957827"
+version = "0.9.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81b736124e62635b1a756cdc7653b4a03a2b0299bb6cb73d83fe722c0ded989a"
 dependencies = [
  "async-trait",
  "libc",
@@ -716,7 +717,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "unicode-normalization",
  "url",
  "windows-sys 0.61.2",
 ]
@@ -850,12 +850,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tinyvec"
-version = "1.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -866,15 +860,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-normalization"
-version = "0.1.26"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
-dependencies = [
- "tinyvec",
-]
 
 [[package]]
 name = "unicode-width"

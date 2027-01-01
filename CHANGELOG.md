@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.7
 
 - Trash mode: the colon command `trash mode` shows the system trash, on Linux, Windows and macOS. Search it, revert files with r, look inside deleted folders, copy files out, delete for good after a question, or empty it. Visual mode works there too. Needs an app with plugin protocol 1.10.
 - A setting to delete what is in the trash for more than 30 days when the file browser starts, off by default.
