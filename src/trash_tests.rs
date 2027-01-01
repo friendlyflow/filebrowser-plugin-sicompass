@@ -218,7 +218,15 @@ fn a_row_says_where_from_when_and_how_big() {
     let mut f = Fixture::new();
     f.deleted("report.txt", &vec![b'x'; 1_234_567], Some(WHEN));
     f.enter();
-    let from = f.dir.path().display().to_string();
+    // The temp folder can be inside the user's own (on GitHub's runners, and always on
+    // Windows). That reads as `~` on Linux and macOS, and stays whole on Windows.
+    let dir = f.dir.path();
+    let home = std::env::home_dir();
+    let below = home.as_deref().and_then(|home| dir.strip_prefix(home).ok());
+    let from = match below {
+        Some(below) if cfg!(unix) => format!("~/{}", below.display()),
+        _ => dir.display().to_string(),
+    };
     assert_eq!(
         f.rows(),
         [
